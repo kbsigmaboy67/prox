@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Gamer‑Style Mini Browser</title>
+<style>
+  /* ---------- Global layout ---------- */
+  body,html{height:100%;margin:0;background:#000;color:#0f0;font-family:Consolas,monospace;}
+  #app{display:flex;flex-direction:column;height:100%;}
+
+  /* ---------- Toolbar (Chrome‑like) ---------- */
+  .toolbar{
+    display:flex;align-items:center;padding:4px 8px;background:#111;border-bottom:1px solid #0f0;
+  }
+  .toolbar button{
+    width:28px;height:28px;margin-right:4px;background:#222;color:#0f0;border:none;border-radius:2px;cursor:pointer;
+  }
+  .toolbar button:hover{background:#333;}
+  .toolbar input{
+    flex:1;padding:4px 8px;background:#111;color:#0f0;border:1px solid #0f0;border-radius:2px;
+  }
+
+  /* ---------- Tab bar ---------- */
+  #tabs{
+    display:flex;background:#111;border-bottom:1px solid #0f0;
+    overflow-x:auto;
+  }
+  .tab{
+    padding:6px 12px;cursor:pointer;white-space:nowrap;user-select:none;
+    border-right:1px solid #0f0;background:#111;color:#0f0;
+  }
+  .tab.active{background:#0f0;color:#000;}
+  .tab:hover{background:#0c0;}
+
+  /* ---------- Main area ----------
+     Each tab gets an <iframe> (hidden when not active) */
+  #pages{
+    flex:1;position:relative;overflow:hidden;
+  }
+  .page{
+    position:absolute;top:0;left:0;width:100%;height:100%;border:none;
+    display:none;
+  }
+  .page.active{display:block;}
+
+  /* ---------- Bookmarks ---------- */
+  #bookmarks{
+    position:absolute;right:0;top:0;bottom:0;width:200px;background:#111;border-left:1px solid #0f0;
+    padding:8px;overflow-y:auto;
+  }
+  #bookmarks h3{margin-top:0;color:#0f0;}
+  .bm{display:block;margin:4px 0;color:#0f0;text-decoration:none;}
+  .bm:hover{color:#0c0;}
+
+  /* ---------- Scan‑line effect ---------- */
+  @keyframes scan{
+    0%   {background-position:0 0;}
+    100% {background-position:0 100%;}
+  }
+  body::after{
+    content:"";position:fixed;top:0;left:0;right:0;bottom:0;
+    pointer-events:none;
+    background:linear-gradient(rgba(0,255,0,.03) 50%,transparent 50%);
+    background-size:100% 4px;
+    animation:scan 2s linear infinite;
+    opacity:.2;
+  }
+
+  /* ---------- Run‑code overlay ---------- */
+  #codeOverlay{
+    position:absolute;top:0;left:0;right:0;bottom:0;background:#111;z-index:100;
+    display:none;flex-direction:column;padding:8px;
+  }
+  #codeOverlay textarea{
+    flex:1;width:100%;background:#000;color:#0f0;border:1px solid #0f0;padding:8px;
+    resize:none;font-family:Consolas,monospace;
+  }
+  #codeOverlay .codeBar{
+    display:flex;gap:4px;margin-top:4px;
+  }
+  #codeOverlay button{
+    padding:4px 8px;background:#222;color:#0f0;border:none;border-radius:2px;cursor:pointer;
+  }
+  #codeOverlay button:hover{background:#333;}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- Toolbar -->
+  <div class="toolbar">
+    <button id="backBtn" title="Back">&#9664;&#9664;</button>
+    <button id="fwdBtn"  title="Forward">&#9654;&#9654;</button>
+    <button id="reloadBtn" title="Reload">&#10227;</button>
+    <button id="newTabBtn" title="New Tab">+</button>
+    <button id="codeBtn"   title="Run HTML/JS">⧉</button>
+    <input type="text" id="urlBar" placeholder="Enter URL and press Enter">
+  </div>
+
+  <!-- Tab bar -->
+  <div id="tabs"></div>
+
+  <!-- Main pages container -->
+  <div id="pages"></div>
+
+  <!-- Bookmarks panel -->
+  <div id="bookmarks">
+    <h3>Bookmarks</h3>
+    <a href="https://duckduckgo.com/" class="bm">DuckDuckGo</a>
+    <a href="https://github.com/" class="bm">GitHub</a>
+    <a href="https://news.ycombinator.com/" class="bm">Hacker News</a>
+    <a href="https://reddit.com/" class="bm">Reddit</a>
+  </div>
+
+  <!-- Run‑code overlay -->
+  <div id="codeOverlay">
+    <textarea id="codeArea" placeholder="Paste HTML / CSS / JS here"></textarea>
+    <div class="codeBar">
+      <button id="runCodeBtn">Run</button>
+      <button id="closeCodeBtn">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ---------- Helper functions ---------- */
+function sanitize(url){
+  url = url.trim();
+  if (!url) return '';
+  if (!/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(url)){
+    // No scheme – assume http
+    url = 'http://' + url;
+  }
+  return url;
+}
+
+/* ---------- Tab / page management ---------- */
+let tabId = 0;
+const tabsEl   = document.getElementById('tabs');
+const pagesEl  = document.getElementById('pages');
+const urlBar   = document.getElementById('urlBar');
+
+function createTab(initialUrl = 'about:blank'){
+  const id = ++tabId;
+
+  // Tab button
+  const tabBtn = document.createElement('div');
+  tabBtn.className = 'tab';
+  tabBtn.textContent = 'New Tab';
+  tabBtn.dataset.id = id;
+  tabsEl.appendChild(tabBtn);
+
+  // iframe page
+  const iframe = document.createElement('iframe');
+  iframe.className = 'page';
+  iframe.dataset.id = id;
+  pagesEl.appendChild(iframe);
+
+  // Activate on click
+  tabBtn.onclick = () => activateTab(id);
+  // Update tab title when iframe loads
+  iframe.onload = () => {
+    try {
+      const title = iframe.contentDocument.title || iframe.contentWindow.location.href;
+      tabBtn.textContent = title.length>30?title.slice(0,27)+'…':title;
+      // Keep address bar in sync only for the active tab
+      if (tabBtn.classList.contains('active')) urlBar.value = iframe.contentWindow.location.href;
+    } catch(e){ /* cross‑origin, ignore */ }
+  };
+
+  // Navigate to initial URL
+  navigateInTab(id, initialUrl);
+  activateTab(id);
+}
+
+/* Activate a tab: show its iframe, highlight tab button */
+function activateTab(id){
+  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active', t.dataset.id==id));
+  document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active', p.dataset.id==id));
+}
+
+/* Navigate a specific tab */
+function navigateInTab(id, to){
+  const safe = sanitize(to);
+  if (!safe) return;
+  const iframe = document.querySelector(`iframe.page[data-id="${id}"]`);
+  if (iframe){
+    iframe.src = safe;
+    // update address bar only if this is the current tab
+    const activeTab = document.querySelector('.tab.active');
+    if (activeTab && activeTab.dataset.id===String(id)){
+      urlBar.value = safe;
+    }
+  }
+}
+
+/* ---------- Toolbar actions ---------- */
+document.getElementById('newTabBtn').onclick = () => createTab('about:blank');
+
+document.getElementById('urlBar').addEventListener('keydown', e=>{
+  if(e.key==='Enter'){
+    const activeId = document.querySelector('.tab.active').dataset.id;
+    navigateInTab(activeId, e.target.value);
+  }
+});
+
+document.getElementById('backBtn').onclick  = ()=> activeIframe()?.contentWindow.history.back();
+document.getElementById('fwdBtn').onclick   = ()=> activeIframe()?.contentWindow.history.forward();
+document.getElementById('reloadBtn').onclick= ()=> activeIframe()?.contentWindow.location.reload();
+
+function activeIframe(){
+  const activeTab = document.querySelector('.tab.active');
+  if (!activeTab) return null;
+  return document.querySelector(`iframe.page[data-id="${activeTab.dataset.id}"]`);
+}
+
+/* ---------- Bookmarks ---------- */
+document.querySelectorAll('#bookmarks .bm').forEach(bm=>{
+  bm.onclick = e=>{
+    e.preventDefault();
+    const activeId = document.querySelector('.tab.active').dataset.id;
+    navigateInTab(activeId, bm.href);
+  };
+});
+
+/* ---------- Run‑code overlay ---------- */
+const overlay = document.getElementById('codeOverlay');
+document.getElementById('codeBtn').onclick = ()=>{ overlay.style.display='flex'; };
+document.getElementById('closeCodeBtn').onclick = ()=>{ overlay.style.display='none'; };
+
+document.getElementById('runCodeBtn').onclick = ()=>{
+  const code = document.getElementById('codeArea').value;
+  if (!code.trim()) return;
+  // Create a temporary tab that loads the code via a data‑URL (works through the proxy)
+  const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(code);
+  const activeId = document.querySelector('.tab.active').dataset.id;
+  navigateInTab(activeId, dataUrl);
+  overlay.style.display='none';
+};
+
+/* ---------- Bootstrap: first tab ---------- */
+createTab('https://duckduckgo.com/');
+</script>
+</body>
+</html>
